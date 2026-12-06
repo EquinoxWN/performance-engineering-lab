@@ -62,10 +62,18 @@ class Results:
     native: dict[CellKey, str] = field(default_factory=dict)
 
     def extend(self, other: Results) -> None:
-        """Add another file's results."""
+        """Add another file's results; a cell already present is an error, not more forks."""
+        _refuse_repeats({s.key for s in self.samples}, {s.key for s in other.samples})
         self.samples.extend(other.samples)
         self.infos.extend(i for i in other.infos if i not in self.infos)
         self.native.update(other.native)
+
+
+def _refuse_repeats(seen: set[CellKey], new: set[CellKey]) -> None:
+    """Two sets of results for one cell would be merged into one with more forks; refuse that."""
+    twice = sorted(seen & new)
+    if twice:
+        raise ResultError(f"results for {'/'.join(map(str, twice[0]))} appear twice")
 
 
 def scrub(text: str, repo: Path | None) -> str:
@@ -119,6 +127,7 @@ def parse_jmh(text: str, repo: Path | None = None) -> Results:
     if not isinstance(data, list) or not data:
         raise ResultError("JMH: expected a non-empty list of benchmark entries")
     out = Results()
+    seen: set[CellKey] = set()
     for n, entry in enumerate(data):
         where = f"JMH entry {n}"
         if not isinstance(entry, dict):
@@ -138,7 +147,10 @@ def parse_jmh(text: str, repo: Path | None = None) -> Results:
             raise ResultError(f"{where}: primaryMetric must be in ns/op")
         times = _fork_means(pm.get("rawData"), f"{where}.primaryMetric")
         allocs: list[float | None] = [None] * len(times)
-        norm = (entry.get("secondaryMetrics") or {}).get("gc.alloc.rate.norm")
+        secondary = entry.get("secondaryMetrics") or {}
+        if not isinstance(secondary, dict):
+            raise ResultError(f"{where}: secondaryMetrics must be an object")
+        norm = secondary.get("gc.alloc.rate.norm")
         if norm is not None:
             if not isinstance(norm, dict) or norm.get("scoreUnit") != "B/op":
                 raise ResultError(f"{where}: gc.alloc.rate.norm must be in B/op")
@@ -148,6 +160,8 @@ def parse_jmh(text: str, repo: Path | None = None) -> Results:
             allocs = [a / size for a in fork_allocs]
         experiment = JMH_CLASSES[parts[-2]]
         variant = params["variant"]
+        _refuse_repeats(seen, {("java", experiment, variant, size)})
+        seen.add(("java", experiment, variant, size))
         for fork, (t, a) in enumerate(zip(times, allocs, strict=True)):
             out.samples.append(Sample("java", experiment, variant, size, fork, t / size, a))
         score, err = _num_or_nan(pm.get("score")), _num_or_nan(pm.get("scoreError"))
@@ -179,10 +193,14 @@ def parse_pyperf(text: str, repo: Path | None = None) -> Results:
     if not isinstance(common, dict):
         raise ResultError("pyperf: metadata must be an object")
     out = Results()
+    seen: set[CellKey] = set()
     for n, bench in enumerate(data["benchmarks"]):
         if not isinstance(bench, dict) or not isinstance(bench.get("runs"), list):
             raise ResultError(f"pyperf benchmark {n}: expected an object with runs")
-        md = {**common, **(bench.get("metadata") or {})}
+        own = bench.get("metadata") or {}
+        if not isinstance(own, dict):
+            raise ResultError(f"pyperf benchmark {n}: metadata must be an object")
+        md = {**common, **own}
         name = md.get("name")
         m = re.fullmatch(
             r"([a-z][a-z0-9-]*)/([a-z][a-z0-9-]*)/([1-9][0-9]{0,8})", name if isinstance(name, str) else ""
@@ -190,6 +208,8 @@ def parse_pyperf(text: str, repo: Path | None = None) -> Results:
         if m is None:
             raise ResultError(f"pyperf benchmark {n}: bad name {name!r}")
         experiment, variant, size = m[1], m[2], int(m[3])
+        _refuse_repeats(seen, {("python", experiment, variant, size)})
+        seen.add(("python", experiment, variant, size))
         if md.get("inner_loops") != size:
             raise ResultError(f"pyperf {name}: inner_loops must equal the size so values are per element")
         everything: list[float] = []

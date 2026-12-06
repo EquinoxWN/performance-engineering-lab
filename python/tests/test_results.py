@@ -56,6 +56,7 @@ def test_jmh_fork_means_and_missing_allocation_profile() -> None:
         ({"primaryMetric": {"scoreUnit": "us/op", "rawData": [[1.0]]}}, "ns/op"),
         ({"primaryMetric": {"scoreUnit": "ns/op", "rawData": []}}, "rawData"),
         ({"primaryMetric": {"scoreUnit": "ns/op", "rawData": [[float("nan")]]}}, "finite"),
+        ({"secondaryMetrics": ["gc.alloc.rate.norm"]}, "secondaryMetrics"),
     ],
 )
 def test_malformed_jmh_entries_are_refused(change: dict[str, object], message: str) -> None:
@@ -128,3 +129,24 @@ def test_load_results_reads_every_harness_file_and_scrubs_paths(fixtures: Path, 
     res = load_results(tmp_path)
     assert {s.runtime for s in res.samples} == {"java", "python", "js"}
     assert scrub("-Djava.io.tmpdir=C:/r/x/.tmp", Path("C:/r/x")) == "-Djava.io.tmpdir=<repo>/.tmp"
+
+
+def test_pyperf_benchmark_metadata_must_be_an_object(fixtures: Path) -> None:
+    data = json.loads((fixtures / "pyperf.json").read_text(encoding="utf-8"))
+    data["benchmarks"][0]["metadata"] = ["name"]
+    with pytest.raises(ResultError, match="metadata"):
+        parse_pyperf(json.dumps(data))
+
+
+def test_a_cell_reported_twice_is_refused(fixtures: Path, tmp_path: Path) -> None:
+    jmh = json.loads((fixtures / "jmh-boxing.json").read_text(encoding="utf-8"))
+    with pytest.raises(ResultError, match="twice"):
+        parse_jmh(json.dumps([*jmh, jmh[0]]))
+    data = json.loads((fixtures / "pyperf.json").read_text(encoding="utf-8"))
+    data["benchmarks"].append(data["benchmarks"][0])
+    with pytest.raises(ResultError, match="twice"):
+        parse_pyperf(json.dumps(data))
+    for name in ("jmh-boxing.json", "jmh-boxing-old.json"):  # e.g. a stale copy left in the folder
+        (tmp_path / name).write_text(json.dumps(jmh), encoding="utf-8")
+    with pytest.raises(ResultError, match="twice"):
+        load_results(tmp_path)
