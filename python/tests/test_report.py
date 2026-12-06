@@ -82,3 +82,13 @@ def test_cli_exit_codes(fixtures: Path, tmp_path: Path, capsys: pytest.CaptureFi
     assert (tmp_path / "report.md").is_file()
     (tmp_path / "mitata.jsonl").write_text("{broken\n", encoding="utf-8")
     assert report.main(["--results", str(tmp_path)]) == 2
+
+
+def test_ratio_hypotheses_show_a_permutation_p_and_its_floor(spec: Spec) -> None:
+    rep = report.build_report(spec, _full(spec, forks=3), ("java",))
+    h01 = next(line for line in rep.markdown.splitlines() if line.startswith("| H01 |"))
+    assert h01.endswith("| 1 |")  # identical synthetic variants: every relabelling is as extreme
+    assert "3 vs 3 forks: 0.1" in rep.markdown
+    absolute = next(h for h in spec.hypotheses if h.runtime == "java" and h.kind == "absolute")
+    row = next(line for line in rep.markdown.splitlines() if line.startswith(f"| {absolute.id} |"))
+    assert row.endswith("| - |")

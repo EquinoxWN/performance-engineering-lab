@@ -97,7 +97,7 @@ the runner can pin all harness processes to performance cores (`--cpus 2-7`).
 | Option | Why not (yet) |
 |---|---|
 | One hand-written timing loop per language with the same statistics everywhere | Uniform output, but it re-creates the traps the harnesses exist to avoid (dead-code elimination, warm-up detection, process isolation). M1's backlog item is exactly to use the proper harness. |
-| A significance test on means (Welch's t-test or Mann-Whitney) for each hypothesis | Needs more forks than a short run on a shared laptop allows to be meaningful, and a significant difference is not the question: the hypotheses predict a size of effect. The range rule is conservative and simple; significance testing is the M3 item. |
+| A significance test on means (Welch's t-test or Mann-Whitney) for each hypothesis | Needs more forks than a short run on a shared laptop allows to be meaningful, and a significant difference is not the question: the hypotheses predict a size of effect. The range rule is conservative and simple; significance testing is the M3 item. Since 2026-12-06 the report shows an exact permutation p-value per ratio hypothesis as information; verdicts still use the range rule. |
 | Linux `perf stat` counters in M1 | The explanation the project wants, but the M1 machine runs Windows; counters are the M2 item, run on Linux. |
 | JMH only, with Python and JavaScript calling into the JVM | One harness, but it measures something else. Each runtime's own behaviour (interpreter, V8 elements kinds) is the point. |
 | Docker or a dedicated benchmark machine | Better isolation, but not available for M1; the pinned, interleaved, multi-fork design plus reported spread is the substitute, and every result says the machine was shared. |

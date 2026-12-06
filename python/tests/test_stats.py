@@ -6,7 +6,14 @@ import math
 
 import pytest
 
-from performance_engineering_lab.stats import judge_absolute, judge_ratio, summarize, t95
+from performance_engineering_lab.stats import (
+    judge_absolute,
+    judge_ratio,
+    permutation_p,
+    smallest_p,
+    summarize,
+    t95,
+)
 
 
 def test_summary_of_known_values() -> None:
@@ -85,3 +92,26 @@ def test_too_few_forks_on_either_side_of_a_ratio_are_not_judged() -> None:
 def test_negative_timings_are_refused() -> None:
     with pytest.raises(ValueError, match="non-negative"):
         summarize([1.0, -0.5])
+
+
+def test_permutation_p_counts_relabellings_at_least_as_extreme() -> None:
+    assert permutation_p([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]) == pytest.approx(2 / 20)  # only the two extremes
+    assert permutation_p([1.0, 2.0], [3.0]) == pytest.approx(2 / 3)
+    assert permutation_p([5.0, 5.0, 5.0], [5.0, 5.0, 5.0]) == 1.0
+    assert permutation_p([10.0, 11.0, 12.0, 13.0, 14.0], [1.0, 2.0, 3.0, 4.0, 5.0]) == pytest.approx(2 / 252)
+
+
+def test_three_forks_per_side_can_never_reach_five_percent() -> None:
+    assert smallest_p(3, 3) == pytest.approx(0.1)
+    assert smallest_p(5, 5) == pytest.approx(2 / 252)
+    assert smallest_p(1, 1) == 1.0
+    assert permutation_p([100.0, 101.0, 102.0], [1.0, 2.0, 3.0]) == pytest.approx(smallest_p(3, 3))
+
+
+def test_permutation_p_refuses_bad_input() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        permutation_p([], [1.0])
+    with pytest.raises(ValueError, match="finite"):
+        permutation_p([1.0, math.nan], [1.0])
+    with pytest.raises(ValueError, match="relabellings"):
+        permutation_p([1.0] * 15, [2.0] * 15)

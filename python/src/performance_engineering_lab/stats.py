@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import statistics
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ _T95 = (
 )  # fmt: skip
 
 Status = Literal["confirmed", "refuted", "inconclusive", "not judged"]
+
+MAX_RELABELLINGS = 1_000_000
 
 
 def t95(df: int) -> float:
@@ -102,3 +105,36 @@ def judge_absolute(op: str, threshold: float, cell: Summary, min_forks: int) -> 
         return Verdict("not judged", cell.median, cell.minimum, cell.maximum, f"fewer than {min_forks} forks")
     status = _decide(op, threshold, cell.minimum, cell.maximum)
     return Verdict(status, cell.median, cell.minimum, cell.maximum, "min..max across forks")
+
+
+def smallest_p(n_a: int, n_b: int) -> float:
+    """The smallest two-sided p-value an exact permutation test can give with these group sizes."""
+    if n_a < 1 or n_b < 1:
+        raise ValueError("each group needs at least one value")
+    return min(1.0, 2 / math.comb(n_a + n_b, n_a))
+
+
+def permutation_p(a: list[float], b: list[float]) -> float:
+    """Exact two-sided permutation test of a difference in means between two groups of fork estimates.
+
+    Every way of splitting the pooled values into groups of len(a) and len(b) is equally likely if the
+    variants do not differ; p is the share of splits whose |mean difference| is at least the observed
+    one. No distribution is assumed, which suits 3 to 5 forks where a t-test's normality cannot be
+    checked.
+    """
+    smallest_p(len(a), len(b))  # validates the sizes
+    if any(not math.isfinite(v) for v in (*a, *b)):
+        raise ValueError("values must be finite")
+    pooled = [*a, *b]
+    n, m = len(a), len(b)
+    if math.comb(n + m, n) > MAX_RELABELLINGS:
+        raise ValueError(f"more than {MAX_RELABELLINGS:,} relabellings; use fewer forks")
+    total = math.fsum(pooled)
+    observed = abs(math.fsum(a) / n - math.fsum(b) / m)
+    tolerance = 1e-9 * max(abs(v) for v in pooled) if any(pooled) else 0.0
+    hits = splits = 0
+    for group in itertools.combinations(pooled, n):
+        s = math.fsum(group)
+        splits += 1
+        hits += abs(s / n - (total - s) / m) >= observed - tolerance
+    return hits / splits

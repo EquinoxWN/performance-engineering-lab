@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .results import CellKey, ResultError, Results, Sample, load_results
 from .spec import RUNTIMES, Hypothesis, Spec, SpecError, load_spec
-from .stats import Summary, Verdict, judge_absolute, judge_ratio, summarize
+from .stats import Summary, Verdict, judge_absolute, judge_ratio, permutation_p, smallest_p, summarize
 
 RUNTIME_NAMES = {"java": "Java (JMH)", "js": "Node.js (mitata)", "python": "CPython (pyperf)"}
 
@@ -77,6 +77,17 @@ def judge(spec: Spec, h: Hypothesis, cells: dict[CellKey, list[Sample]]) -> Verd
     return judge_absolute(h.op, h.value, summarize([s.ns_per_element for s in samples]), spec.min_forks_for_verdict)
 
 
+def difference_p(h: Hypothesis, cells: dict[CellKey, list[Sample]]) -> float | None:
+    """For a ratio hypothesis with results, the permutation p-value that its two variants differ at all."""
+    if h.kind != "ratio":
+        return None
+    keys = [(h.runtime, h.experiment, v, h.size) for v in h.variants()]
+    if any(k not in cells for k in keys):
+        return None
+    num, den = ([s.ns_per_element for s in cells[k]] for k in keys)
+    return permutation_p(num, den)
+
+
 def build_report(spec: Spec, results: Results, runtimes: tuple[str, ...]) -> Report:
     """Check completeness, summarize every cell and judge every hypothesis of the given runtimes."""
     cells: dict[CellKey, list[Sample]] = defaultdict(list)
@@ -101,18 +112,30 @@ def build_report(spec: Spec, results: Results, runtimes: tuple[str, ...]) -> Rep
     hyps = [h for h in spec.hypotheses if h.runtime in runtimes]
     verdicts: dict[str, Verdict | None] = {}
     lines += ["", "## Hypotheses (written before the runs)", ""]
-    lines += ["| ID | Runtime | Size | Prediction | Measured (median) | Range across forks | Verdict |"]
-    lines += ["|---|---|---|---|---|---|---|"]
+    lines += ["| ID | Runtime | Size | Prediction | Measured (median) | Range across forks | Verdict | p (differ) |"]
+    lines += ["|---|---|---|---|---|---|---|---|"]
+    fork_counts: set[tuple[int, int]] = set()
     for h in hyps:
         v = judge(spec, h, cells)
         verdicts[h.id] = v
         if v is None:
-            lines.append(f"| {h.id} | {h.runtime} | {h.size:,} | `{prediction(h)}` | - | - | **missing results** |")
-        else:
-            lines.append(
-                f"| {h.id} | {h.runtime} | {h.size:,} | `{prediction(h)}` | {fmt(v.measured)} | "
-                f"{fmt(v.low)} - {fmt(v.high)} | **{v.status}** |"
-            )
+            lines.append(f"| {h.id} | {h.runtime} | {h.size:,} | `{prediction(h)}` | - | - | **missing results** | - |")
+            continue
+        pv = difference_p(h, cells)
+        if pv is not None:
+            n_num, n_den = (len(cells[(h.runtime, h.experiment, x, h.size)]) for x in h.variants())
+            fork_counts.add((n_num, n_den))
+        lines.append(
+            f"| {h.id} | {h.runtime} | {h.size:,} | `{prediction(h)}` | {fmt(v.measured)} | "
+            f"{fmt(v.low)} - {fmt(v.high)} | **{v.status}** | {'-' if pv is None else f'{pv:.3g}'} |"
+        )
+    if fork_counts:
+        floors = ", ".join(f"{a} vs {b} forks: {smallest_p(a, b):.2g}" for a, b in sorted(fork_counts))
+        lines += [
+            "",
+            "p (differ): exact two-sided permutation test that the two variants' per-fork estimates differ "
+            f"in mean. It cannot go below a floor set by the fork counts ({floors}).",
+        ]
 
     noisy = 0
     for rt in runtimes:
